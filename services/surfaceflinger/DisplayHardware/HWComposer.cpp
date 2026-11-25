@@ -535,7 +535,7 @@ status_t HWComposer::setClientTarget(HalDisplayId displayId, uint32_t slot,
 }
 
 status_t HWComposer::getDeviceCompositionChanges(
-        HalDisplayId displayId, bool frameUsesClientComposition,
+        HalDisplayId displayId, bool mustValidate,
         std::optional<std::chrono::steady_clock::time_point> earliestPresentTime,
         nsecs_t expectedPresentTime, Fps frameInterval,
         std::optional<android::HWComposer::DeviceRequestedChanges>* outChanges) {
@@ -557,11 +557,9 @@ status_t HWComposer::getDeviceCompositionChanges(
     // First try to skip validate altogether. We can do that when
     // 1. The previous frame has not been presented yet or already passed the
     // earliest time to present. Otherwise, we may present a frame too early.
-    // 2. There is no client composition. Otherwise, we first need to render the
-    // client target buffer.
+    // 2. The caller needs no further updates before present.
     const bool canSkipValidate = [&] {
-        // We must call validate if we have client composition
-        if (frameUsesClientComposition) {
+        if (mustValidate) {
             return false;
         }
 

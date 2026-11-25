@@ -663,6 +663,19 @@ TEST_F(DisplayChooseCompositionStrategyTest, normalOperationWithDisplayBrightnes
     EXPECT_FALSE(state.displayBrightness.has_value());
 }
 
+TEST_F(DisplayChooseCompositionStrategyTest, validatesBeforeApplyingLegacyBrightness) {
+    mDisplay->setNextBrightness(0.5f);
+    mDisplay->editState().applyBrightnessBeforePresent = true;
+
+    EXPECT_CALL(*mDisplay, anyLayersRequireClientComposition()).WillOnce(Return(false));
+    EXPECT_CALL(mHwComposer,
+                getDeviceCompositionChanges(HalDisplayId(DEFAULT_DISPLAY_ID), true, _, _, _, _))
+            .WillOnce(Return(NO_ERROR));
+
+    std::optional<android::HWComposer::DeviceRequestedChanges> changes;
+    EXPECT_TRUE(mDisplay->chooseCompositionStrategy(&changes));
+}
+
 TEST_F(DisplayChooseCompositionStrategyTest, normalOperationWithChanges) {
     // Since two calls are made to anyLayersRequireClientComposition with different return
     // values, use a Sequence to control the matching so the values are returned in a known
@@ -898,6 +911,42 @@ TEST_F(DisplayPresentAndGetFrameFencesTest, returnsNoFencesOnGpuDisplay) {
     ASSERT_TRUE(result.presentFence.get());
     EXPECT_FALSE(result.presentFence->isValid());
     EXPECT_EQ(0u, result.layerFences.size());
+}
+
+TEST_F(DisplayPresentAndGetFrameFencesTest, appliesLegacyBrightnessImmediatelyBeforePresent) {
+    constexpr float kBrightness = 0.5f;
+    constexpr float kBrightnessNits = 200.f;
+    mDisplay->setNextBrightness(kBrightness);
+    mDisplay->editState().displayBrightnessNits = kBrightnessNits;
+    mDisplay->editState().applyBrightnessBeforePresent = true;
+
+    auto renderSurface = std::make_unique<StrictMock<mock::RenderSurface>>();
+    EXPECT_CALL(*renderSurface, beginFrame(_));
+    mDisplay->setRenderSurfaceForTest(std::move(renderSurface));
+
+    mDisplay->beginFrame();
+    ASSERT_TRUE(mDisplay->getState().displayBrightness.has_value());
+
+    Sequence s;
+    EXPECT_CALL(mHwComposer,
+                setDisplayBrightness(DEFAULT_DISPLAY_ID, kBrightness, kBrightnessNits,
+                                     Hwc2::Composer::DisplayBrightnessOptions{
+                                             .applyImmediately = true}))
+            .InSequence(s)
+            .WillOnce(Return(ByMove(ftl::yield<status_t>(NO_ERROR))));
+    EXPECT_CALL(mHwComposer, presentAndGetReleaseFences(HalDisplayId(DEFAULT_DISPLAY_ID), _))
+            .InSequence(s);
+    EXPECT_CALL(mHwComposer, getPresentFence(HalDisplayId(DEFAULT_DISPLAY_ID)))
+            .WillOnce(Return(Fence::NO_FENCE));
+    EXPECT_CALL(mHwComposer, getLayerReleaseFence(HalDisplayId(DEFAULT_DISPLAY_ID), _))
+            .Times(2)
+            .WillRepeatedly(Return(Fence::NO_FENCE));
+    EXPECT_CALL(mHwComposer, clearReleaseFences(HalDisplayId(DEFAULT_DISPLAY_ID)));
+
+    mDisplay->presentFrame();
+
+    EXPECT_FALSE(mDisplay->getState().displayBrightness.has_value());
+    EXPECT_FALSE(mDisplay->getState().applyBrightnessBeforePresent);
 }
 
 TEST_F(DisplayPresentAndGetFrameFencesTest, returnsPresentAndLayerFences) {

@@ -139,6 +139,9 @@ struct OutputCompositionState {
     // SDR white point
     float sdrWhitePointNits{-1.f};
 
+    // Use RenderEngine for layers that need SDR dimming on legacy composers.
+    bool useClientCompositionForSdrDimming{false};
+
     // Brightness of the client target, normalized to display brightness
     float clientTargetBrightness{1.f};
 
@@ -149,6 +152,9 @@ struct OutputCompositionState {
     // Display brightness that will take effect this frame.
     // This is slightly distinct from nits, in that nits cannot be passed to hw composer.
     std::optional<float> displayBrightness = std::nullopt;
+
+    // Legacy composers apply brightness outside the frame's HWC commands.
+    bool applyBrightnessBeforePresent{false};
 
     enum class CompositionStrategyPredictionState : uint32_t {
         // Composition strategy prediction did not run for this frame.

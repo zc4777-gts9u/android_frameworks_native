@@ -765,6 +765,24 @@ TEST_F(OutputLayerUpdateCompositionStateTest, setsWhitePointNitsAndDimmingRatioC
     EXPECT_EQ(1.f, mOutputLayer.getState().dimmingRatio);
 }
 
+TEST_F(OutputLayerUpdateCompositionStateTest, legacyDimmingCompensatesOnlySdrLayers) {
+    mOutputState.useClientCompositionForSdrDimming = true;
+    mOutputState.sdrWhitePointNits = 250.f;
+    mOutputState.displayBrightnessNits = 600.f;
+    mLayerFEState.isColorspaceAgnostic = false;
+
+    mLayerFEState.dataspace = ui::Dataspace::DISPLAY_P3;
+    mOutputLayer.updateCompositionState(false, false, ui::Transform::RotationFlags::ROT_0);
+    EXPECT_EQ(250.f, mOutputLayer.getState().whitePointNits);
+    EXPECT_FLOAT_EQ(250.f / 600.f, mOutputLayer.getState().dimmingRatio);
+
+    mLayerFEState.dataspace = ui::Dataspace::V0_SCRGB;
+    mLayerFEState.desiredHdrSdrRatio = 2.f;
+    mOutputLayer.updateCompositionState(false, false, ui::Transform::RotationFlags::ROT_0);
+    EXPECT_EQ(600.f, mOutputLayer.getState().whitePointNits);
+    EXPECT_EQ(1.f, mOutputLayer.getState().dimmingRatio);
+}
+
 TEST_F(OutputLayerUpdateCompositionStateTest, doesNotRecomputeGeometryIfNotRequested) {
     mOutputLayer.editState().forceClientComposition = false;
 
@@ -1149,6 +1167,22 @@ TEST_F(OutputLayerWriteStateToHWCTest, compositionTypeIsNotSetIfUnchanged) {
     mOutputLayer.writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, 0,
                                  /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
                                  /*hasLutsProperties*/ false);
+}
+
+TEST_F(OutputLayerWriteStateToHWCTest, legacySdrDimmingRequestsClientComposition) {
+    mOutputState.useClientCompositionForSdrDimming = true;
+    mLayerFEState.compositionType = Composition::DEVICE;
+
+    expectPerFrameCommonCalls();
+    expectSetHdrMetadataAndBufferCalls();
+    expectSetCompositionTypeCall(Composition::CLIENT);
+
+    mOutputLayer.writeStateToHWC(/*includeGeometry*/ false, /*skipLayer*/ false, 0,
+                                 /*zIsOverridden*/ false, /*isPeekingThrough*/ false,
+                                 /*hasLutsProperties*/ false);
+
+    EXPECT_EQ(kColorTransform, mLayerFEState.colorTransform);
+    EXPECT_EQ(kWhitePointNits, mOutputLayer.getState().whitePointNits);
 }
 
 TEST_F(OutputLayerWriteStateToHWCTest, compositionTypeIsSetToClientIfColorTransformNotSupported) {

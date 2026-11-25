@@ -2380,6 +2380,7 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                    const bool supportsDisplayBrightnessCommand =
                            getHwComposer().getComposer()->isSupported(
                                    Hwc2::Composer::OptionalFeature::DisplayBrightnessCommand);
+                   static constexpr float kDimmingThreshold = 0.02f;
                    // If we support applying display brightness as a command, then we also support
                    // dimming SDR layers.
                    if (supportsDisplayBrightnessCommand) {
@@ -2387,7 +2388,6 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                        float currentDimmingRatio =
                                compositionDisplay->editState().sdrWhitePointNits /
                                compositionDisplay->editState().displayBrightnessNits;
-                       static constexpr float kDimmingThreshold = 0.02f;
                        if (brightness.sdrWhitePointNits == 0.f ||
                            abs(brightness.sdrWhitePointNits - brightness.displayBrightnessNits) /
                                            brightness.sdrWhitePointNits >=
@@ -2417,14 +2417,43 @@ status_t SurfaceFlinger::setDisplayBrightness(const sp<IBinder>& displayToken,
                            scheduleCommit(FrameHint::kNone);
                        }
                        return ftl::yield<status_t>(OK);
-                   } else {
-                       return getHwComposer()
-                               .setDisplayBrightness(display->getPhysicalId(),
-                                                     brightness.displayBrightness,
-                                                     brightness.displayBrightnessNits,
-                                                     Hwc2::Composer::DisplayBrightnessOptions{
-                                                             .applyImmediately = true});
                    }
+
+                   if (display->isPrimary() && enable_sdr_dimming(false)) {
+                       auto output = display->getCompositionDisplay();
+                       auto& state = output->editState();
+                       const float hdrNits = brightness.displayBrightnessNits;
+                       const float sdrNits = brightness.sdrWhitePointNits;
+                       const bool dimSdr = std::isfinite(hdrNits) && std::isfinite(sdrNits) &&
+                               sdrNits > 0.f && hdrNits >= sdrNits * (1.f + kDimmingThreshold);
+                       const bool canPresent = display->getPowerMode() == hal::PowerMode::ON &&
+                               brightness.displayBrightness >= 0.f;
+                       const bool needsDimmingFrame = dimSdr ||
+                               state.useClientCompositionForSdrDimming ||
+                               state.applyBrightnessBeforePresent;
+
+                       state.useClientCompositionForSdrDimming = dimSdr && canPresent;
+                       if (state.useClientCompositionForSdrDimming) {
+                           output->setDisplayBrightness(sdrNits, hdrNits);
+                       } else {
+                           output->setDisplayBrightness(-1.f, -1.f);
+                       }
+
+                       if (needsDimmingFrame && canPresent) {
+                           // Queue panel luminance with the frame that compensates the SDR layers.
+                           output->setNextBrightness(brightness.displayBrightness);
+                           state.applyBrightnessBeforePresent = true;
+                           scheduleComposite(FrameHint::kNone);
+                           return ftl::yield<status_t>(OK);
+                       }
+                       state.displayBrightness.reset();
+                       state.applyBrightnessBeforePresent = false;
+                   }
+
+                   return getHwComposer().setDisplayBrightness(
+                           display->getPhysicalId(), brightness.displayBrightness,
+                           brightness.displayBrightnessNits,
+                           Hwc2::Composer::DisplayBrightnessOptions{.applyImmediately = true});
                } else {
                    SFTRACE_FORMAT("%s (invalid display token) %s", whence,
                                   to_string(display->getId()).c_str(),

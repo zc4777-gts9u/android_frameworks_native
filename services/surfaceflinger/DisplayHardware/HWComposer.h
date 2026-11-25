@@ -152,13 +152,10 @@ public:
 
     // Gets any required composition change requests from the HWC device.
     //
-    // Note that frameUsesClientComposition must be set correctly based on
-    // whether the current frame appears to use client composition. If it is
-    // false some internal optimizations are allowed to present the display
-    // with fewer handshakes, but this does not work if client composition is
-    // expected.
+    // Set mustValidate if the frame needs a client target or any other update before present.
+    // Otherwise the composer may present the display as part of this call.
     virtual status_t getDeviceCompositionChanges(
-            HalDisplayId, bool frameUsesClientComposition,
+            HalDisplayId, bool mustValidate,
             std::optional<std::chrono::steady_clock::time_point> earliestPresentTime,
             nsecs_t expectedPresentTime, Fps frameInterval,
             std::optional<DeviceRequestedChanges>* outChanges) = 0;
@@ -382,7 +379,7 @@ public:
     std::shared_ptr<HWC2::Layer> createLayer(HalDisplayId) override;
 
     status_t getDeviceCompositionChanges(
-            HalDisplayId, bool frameUsesClientComposition,
+            HalDisplayId, bool mustValidate,
             std::optional<std::chrono::steady_clock::time_point> earliestPresentTime,
             nsecs_t expectedPresentTime, Fps frameInterval,
             std::optional<DeviceRequestedChanges>* outChanges) override;

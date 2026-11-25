@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <thread>
+
 #include <android-base/stringprintf.h>
 #include <common/trace.h>
 #include <compositionengine/CompositionEngine.h>
@@ -230,19 +232,19 @@ void Display::applyDisplayBrightness(bool applyImmediately) {
                  getName().c_str(), result, strerror(-result));
     }
     // Clear out the display brightness now that it's been communicated to composer.
-    editState().displayBrightness.reset();
+    auto& state = editState();
+    state.displayBrightness.reset();
+    state.applyBrightnessBeforePresent = false;
 }
 
 void Display::beginFrame() {
     Output::beginFrame();
 
-    // If we don't have a HWC display, then we are done.
+    // Command-based brightness is submitted with the other HWC commands.
     const auto halDisplayId = getDisplayIdVariant().and_then(asHalDisplayId<DisplayIdVariant>);
-    if (!halDisplayId) {
-        return;
+    if (halDisplayId && !getState().applyBrightnessBeforePresent) {
+        applyDisplayBrightness(false);
     }
-
-    applyDisplayBrightness(false);
 }
 
 bool Display::chooseCompositionStrategy(
@@ -262,7 +264,10 @@ bool Display::chooseCompositionStrategy(
 
     // Get any composition changes requested by the HWC device, and apply them.
     auto& hwc = getCompositionEngine().getHwComposer();
-    const bool requiresClientComposition = anyLayersRequireClientComposition();
+    // During the return to SDR, all layers may already be eligible for DEVICE composition.
+    // Require explicit validation so presentOrValidate cannot present before brightness is set.
+    const bool needsExplicitPresent =
+            anyLayersRequireClientComposition() || getState().applyBrightnessBeforePresent;
 
     const TimePoint hwcValidateStartTime = TimePoint::now();
 
@@ -272,7 +277,7 @@ bool Display::chooseCompositionStrategy(
         hwc.setReadbackBuffer(*physicalDisplayId, getState().readbackBuffer, Fence::NO_FENCE);
     }
 
-    if (status_t result = hwc.getDeviceCompositionChanges(*halDisplayId, requiresClientComposition,
+    if (status_t result = hwc.getDeviceCompositionChanges(*halDisplayId, needsExplicitPresent,
                                                           getState().earliestPresentTime,
                                                           getState().expectedPresentTime,
                                                           getState().frameInterval, outChanges);
@@ -429,7 +434,15 @@ compositionengine::Output::FrameFences Display::presentFrame() {
         mPowerAdvisor->setHwcPresentDelayedTime(*halDisplayIdOpt, *getState().earliestPresentTime);
     }
 
-    hwc.presentAndGetReleaseFences(*halDisplayIdOpt, getState().earliestPresentTime);
+    auto earliestPresentTime = getState().earliestPresentTime;
+    if (getState().applyBrightnessBeforePresent) {
+        if (earliestPresentTime) {
+            std::this_thread::sleep_until(*earliestPresentTime);
+            earliestPresentTime.reset();
+        }
+        applyDisplayBrightness(true);
+    }
+    hwc.presentAndGetReleaseFences(*halDisplayIdOpt, earliestPresentTime);
 
     if (isPowerHintSessionEnabled()) {
         mPowerAdvisor->setHwcPresentTiming(*halDisplayIdOpt, startTime, TimePoint::now());

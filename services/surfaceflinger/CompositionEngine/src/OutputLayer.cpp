@@ -604,9 +604,12 @@ void OutputLayer::updateCompositionState(
 
     // For hdr content, treat the white point as the display brightness - HDR content should not be
     // boosted or dimmed.
-    // If the layer explicitly requests to disable dimming, then don't dim either.
-    if (getOutput().getState().displayBrightnessNits == getOutput().getState().sdrWhitePointNits ||
-        getOutput().getState().displayBrightnessNits <= 0.f || !layerFEState->dimmingEnabled) {
+    // On legacy composers, compensate SDR layers without changing the HDR layers'
+    // existing color transform, including extended-range windows with an HDR preview.
+    const bool legacyHdrLayer =
+            outputState.useClientCompositionForSdrDimming && hdrRenderType != HdrRenderType::SDR;
+    if (outputState.displayBrightnessNits == outputState.sdrWhitePointNits ||
+        outputState.displayBrightnessNits <= 0.f || !layerFEState->dimmingEnabled || legacyHdrLayer) {
         state.dimmingRatio = 1.f;
         state.whitePointNits = getOutput().getState().displayBrightnessNits;
     } else if (hdrRenderType == HdrRenderType::GENERIC_HDR) {
@@ -893,19 +896,7 @@ void OutputLayer::writeOutputDependentPerFrameStateToHWC(HWC2::Layer* hwcLayer) 
               to_string(error).c_str(), static_cast<int32_t>(error));
     }
 
-    // Cached layers are not dimmed, which means that composer should attempt to dim.
-    // Note that if the dimming ratio is large, then this may cause the cached layer
-    // to kick back into GPU composition :(
-    // Also note that this assumes that there are no HDR layers that are able to be cached.
-    // Otherwise, this could cause HDR layers to be dimmed twice.
-    const auto dimmingRatio = outputDependentState.overrideInfo.buffer
-            ? (getOutput().getState().displayBrightnessNits != 0.f
-                       ? std::clamp(getOutput().getState().sdrWhitePointNits /
-                                            getOutput().getState().displayBrightnessNits,
-                                    0.f, 1.f)
-                       : 1.f)
-            : outputDependentState.dimmingRatio;
-
+    const float dimmingRatio = getHwcDimmingRatio();
     if (auto error = hwcLayer->setBrightness(dimmingRatio); error != hal::Error::NONE) {
         ALOGE("[%s] Failed to set brightness %f: %s (%d)", getLayerFE().getDebugName(),
               dimmingRatio, to_string(error).c_str(), static_cast<int32_t>(error));
@@ -925,6 +916,18 @@ void OutputLayer::writeOutputDependentPerFrameStateToHWC(HWC2::Layer* hwcLayer) 
         // layer.
         editState().pictureProfileHandle = PictureProfileHandle::NONE;
     }
+}
+
+float OutputLayer::getHwcDimmingRatio() const {
+    if (!getState().overrideInfo.buffer) {
+        return getState().dimmingRatio;
+    }
+
+    // The cached buffer contains undimmed SDR. Apply the output's SDR ratio to the buffer.
+    const auto& state = getOutput().getState();
+    return state.displayBrightnessNits != 0.f
+            ? std::clamp(state.sdrWhitePointNits / state.displayBrightnessNits, 0.f, 1.f)
+            : 1.f;
 }
 
 void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
@@ -1094,7 +1097,11 @@ void OutputLayer::writeCompositionTypeToHWC(HWC2::Layer* hwcLayer,
                                             bool isPeekingThrough, bool skipLayer) {
     auto& outputDependentState = editState();
 
-    if (isClientCompositionForced(isPeekingThrough)) {
+    const bool needsClientSdrDimming =
+            getOutput().getState().useClientCompositionForSdrDimming &&
+            getHwcDimmingRatio() < 1.f && requestedCompositionType != Composition::SIDEBAND &&
+            requestedCompositionType != Composition::DISPLAY_DECORATION;
+    if (isClientCompositionForced(isPeekingThrough) || needsClientSdrDimming) {
         // If we are forcing client composition, we need to tell the HWC
         requestedCompositionType = Composition::CLIENT;
     }
