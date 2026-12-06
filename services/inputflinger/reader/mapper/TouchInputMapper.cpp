@@ -63,6 +63,9 @@ namespace input_flags = com::android::input::flags;
 // data.
 static constexpr nsecs_t STYLUS_DATA_LATENCY = ms2ns(10);
 
+// Matches InputEventReceiver.AXIS_SAMSUNG_PALM.
+static constexpr int32_t SAMSUNG_PALM_AXIS = 55;
+
 // --- Static Definitions ---
 
 static const DisplayViewport kUninitializedViewport;
@@ -2232,6 +2235,9 @@ void TouchInputMapper::cookPointerData() {
         out.setAxisValue(AMOTION_EVENT_AXIS_DISTANCE, distance);
         out.setAxisValue(AMOTION_EVENT_AXIS_TOOL_MAJOR, toolMajor);
         out.setAxisValue(AMOTION_EVENT_AXIS_TOOL_MINOR, toolMinor);
+        if (in.isSamsungPalmGesture) {
+            out.setAxisValue(SAMSUNG_PALM_AXIS, 1.0f);
+        }
 
         // Write output relative fields if applicable.
         uint32_t id = in.id;

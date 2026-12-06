@@ -53,6 +53,9 @@ private:
     BitSet32 mPointerIdBits;
     int32_t mPointerTrackingIdMap[MAX_POINTER_ID + 1];
 
+    const bool mUseSamsungPalmRejection;
+    bool mSamsungPalmButtonDown{false};
+    bool mSamsungPalmGesture{false};
     bool mStylusMtToolSeen{false};
 
     // simulate_stylus_with_touch is a debug mode that converts all finger pointers reported by this

@@ -26,21 +26,38 @@ namespace android {
 // Maximum number of slots supported when using the slot-based Multitouch Protocol B.
 static constexpr size_t MAX_SLOTS = 32;
 
+// Samsung touchscreen drivers report a palm affecting the whole touch frame.
+static constexpr int32_t SAMSUNG_BTN_PALM = 0x118;
+
 // --- MultiTouchInputMapper ---
 
 MultiTouchInputMapper::MultiTouchInputMapper(InputDeviceContext& deviceContext,
                                              const InputReaderConfiguration& readerConfig)
-      : TouchInputMapper(deviceContext, readerConfig) {}
+      : TouchInputMapper(deviceContext, readerConfig),
+        mUseSamsungPalmRejection(
+                deviceContext.hasScanCode(SAMSUNG_BTN_PALM) &&
+                deviceContext.getConfiguration()
+                        .getBool("touch.samsungPalmRejection")
+                        .value_or(false)) {}
 
 MultiTouchInputMapper::~MultiTouchInputMapper() {}
 
 std::list<NotifyArgs> MultiTouchInputMapper::reset(nsecs_t when) {
     mPointerIdBits.clear();
     mMultiTouchMotionAccumulator.reset(mDeviceContext);
+    mSamsungPalmButtonDown = mUseSamsungPalmRejection &&
+            mDeviceContext.isKeyPressed(SAMSUNG_BTN_PALM);
+    mSamsungPalmGesture = mSamsungPalmButtonDown;
     return TouchInputMapper::reset(when);
 }
 
 std::list<NotifyArgs> MultiTouchInputMapper::process(const RawEvent& rawEvent) {
+    if (mUseSamsungPalmRejection && rawEvent.type == EV_KEY && rawEvent.code == SAMSUNG_BTN_PALM) {
+        mSamsungPalmButtonDown = rawEvent.value != 0;
+        mSamsungPalmGesture |= mSamsungPalmButtonDown;
+        return {};
+    }
+
     std::list<NotifyArgs> out = TouchInputMapper::process(rawEvent);
 
     mMultiTouchMotionAccumulator.process(rawEvent);
@@ -62,6 +79,11 @@ std::optional<int32_t> MultiTouchInputMapper::getActiveBitId(
 }
 
 void MultiTouchInputMapper::syncTouch(nsecs_t when, RawState* outState) {
+    // Keep companion contacts marked until the touchscreen reports all contacts lifted.
+    if (mSamsungPalmGesture && mTouchButtonAccumulator.isHovering()) {
+        mSamsungPalmGesture = mSamsungPalmButtonDown;
+    }
+
     size_t inCount = mMultiTouchMotionAccumulator.getSlotCount();
     size_t outCount = 0;
     BitSet32 newPointerIdBits;
@@ -133,6 +155,7 @@ void MultiTouchInputMapper::syncTouch(nsecs_t when, RawState* outState) {
                 (mTouchButtonAccumulator.isHovering() ||
                  (mRawPointerAxes.pressure && inSlot.getPressure() <= 0));
         outPointer.isHovering = isHovering;
+        outPointer.isSamsungPalmGesture = mSamsungPalmGesture;
 
         // Assign pointer id using tracking id if available.
         if (mHavePointerIds) {

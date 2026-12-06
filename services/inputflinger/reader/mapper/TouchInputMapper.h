@@ -96,6 +96,7 @@ struct RawPointerData {
         // A fully decoded ToolType constant.
         ToolType toolType{ToolType::UNKNOWN};
         bool isHovering{false};
+        bool isSamsungPalmGesture{false};
     };
 
     uint32_t pointerCount{};
